@@ -1,0 +1,10 @@
+# Scoped to this project's actual hardware: Cisco Nexus 3172TQ, BCM56854_A2,
+# driven by the BCM56850_A0 driver module (Trident II). See
+# platform/nosaic-broadcom/README.md for how the chip was confirmed.
+#
+# Without this, the default unix-linux-64 build compiles every chip family
+# OpenBCM supports (Firebolt6, Greyhound, Trident3, Tomahawk3, ...), which is
+# both slow and a much larger surface for toolchain-era -Werror mismatches
+# we have no reason to fix in code we'll never run.
+BCM_PTL_SPT = 1
+BCM_56850_A0 = 1

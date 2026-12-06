@@ -13122,25 +13122,33 @@ _soc_trident2_misc_init(int unit)
 #endif
 
     /* Stop the mem scan task before all of the parity init takes place */
+    sal_printf("NOSAIC-DIAG: misc_init: mem_scan_stop...\n");
     SOC_IF_ERROR_RETURN(soc_generic_ser_mem_scan_stop(unit));
     SOC_IF_ERROR_RETURN(soc_generic_sram_mem_scan_stop(unit));
 
     parity_enable = soc_property_get(unit, spn_PARITY_ENABLE, TRUE);
+    sal_printf("NOSAIC-DIAG: misc_init: parity_enable=%d\n", parity_enable);
     if (parity_enable) {
         if ((!SAL_BOOT_SIMULATION || SAL_BOOT_QUICKTURN) &&
             !SOC_WARM_BOOT(unit)) {
             /* Certain mems/regs need to be cleared before enabling SER */
+            sal_printf("NOSAIC-DIAG: misc_init: clear_mmu_memory...\n");
             SOC_IF_ERROR_RETURN(_soc_trident2_clear_mmu_memory(unit, INVALIDm));
+            sal_printf("NOSAIC-DIAG: misc_init: clear_all_port_data...\n");
             SOC_IF_ERROR_RETURN(_soc_trident2_clear_all_port_data(unit));
         }
 
         /* Check the whether the alpm tables use cache to recover*/
+        sal_printf("NOSAIC-DIAG: misc_init: alpm_cache_check...\n");
         soc_ser_alpm_cache_check(unit);
 
         /* Enable logging of SER events */
+        sal_printf("NOSAIC-DIAG: misc_init: ser_log_init...\n");
         soc_ser_log_init(unit, NULL, 0);
 
+        sal_printf("NOSAIC-DIAG: misc_init: tcam_ser_init...\n");
         SOC_IF_ERROR_RETURN(_soc_trident2_tcam_ser_init(unit));
+        sal_printf("NOSAIC-DIAG: misc_init: ser_enable_all...\n");
         SOC_IF_ERROR_RETURN(_soc_trident2_ser_enable_all(unit, TRUE));
 #ifdef INCLUDE_MEM_SCAN
         soc_mem_scan_ser_list_register(unit, TRUE,
@@ -13165,6 +13173,7 @@ _soc_trident2_misc_init(int unit)
     if (!SOC_IS_RELOADING(unit) && !SOC_WARM_BOOT(unit)) {
         if (!SAL_BOOT_SIMULATION || SAL_BOOT_QUICKTURN ||
                             soc_property_get(unit, "sim_clear_all_mem", 0)) {
+            sal_printf("NOSAIC-DIAG: misc_init: clear_all_memory...\n");
             SOC_IF_ERROR_RETURN
                 (_soc_trident2_clear_all_memory(unit, (parity_enable ? 0 : 1)));
         }
@@ -13174,8 +13183,11 @@ _soc_trident2_misc_init(int unit)
         }
     }
 
+    sal_printf("NOSAIC-DIAG: misc_init: port_mapping_init...\n");
     SOC_IF_ERROR_RETURN(_soc_trident2_port_mapping_init(unit));
+    sal_printf("NOSAIC-DIAG: misc_init: tdm_init...\n");
     SOC_IF_ERROR_RETURN(_soc_trident2_tdm_init(unit));
+    sal_printf("NOSAIC-DIAG: misc_init: tdm_init done\n");
 
     sal_memset(entry, 0, ent_sz);
     soc_mem_pbmp_field_set(unit, CPU_PBMm, entry, BITMAPf, &PBMP_CMIC(unit));

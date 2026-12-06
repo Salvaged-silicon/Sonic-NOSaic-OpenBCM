@@ -2445,7 +2445,28 @@ _pci_probe(struct pci_dev *dev, const struct pci_device_id *ent)
                     dev->vendor, dev->device);
         }
 
-        
+        /*
+         * Sonic-NOSaic: on boards with no platform HAL/SCD driver to do
+         * this ahead of time (confirmed on the Cisco Nexus 3172TQ), bus
+         * mastering is never enabled here, even though pci_enable_device()
+         * above succeeds -- that call only guarantees I/O and memory decode,
+         * never DMA. Without it, every SBUS-DMA table operation
+         * soc_misc_init()/soc_mmu_init() issue fails or times out, while
+         * plain register reads (which is all a bare soc_attach() needs)
+         * keep working, masking the problem until the next init stage.
+         * lkbde_cpu_pci_register() elsewhere in this same file already does
+         * exactly this for the DNX CPU-PCI path; this is that same fix for
+         * the main ESW/XGS probe path, which never had it.
+         */
+        {
+            uint16  cmd_before = 0, cmd_after = 0;
+            pci_read_config_word(dev, PCI_COMMAND, &cmd_before);
+            pci_set_master(dev);
+            pci_read_config_word(dev, PCI_COMMAND, &cmd_after);
+            gprintk("Sonic-NOSaic: PCI_COMMAND before pci_set_master=0x%04x after=0x%04x\n",
+                    cmd_before, cmd_after);
+        }
+
         /*
          * These are workarounds to get around some existing
          * kernel problems :(
