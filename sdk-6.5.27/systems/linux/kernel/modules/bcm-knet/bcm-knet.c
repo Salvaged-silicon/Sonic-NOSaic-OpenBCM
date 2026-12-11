@@ -813,6 +813,7 @@ typedef struct bkn_priv_s {
 
     /* connected SFP tranceiver information */
     uint8_t sfp_flags;
+    uint8_t sfp_port; /* PORT_* connector type; written below but was never declared */
     uint32_t sfp_module_type;
     uint32_t sfp_eeprom_len;
     struct nvmem_device *nvmem_eeprom;
@@ -2008,7 +2009,7 @@ bkn_pkt_is_rx_untagged(bkn_switch_info_t *sinfo, uint32_t *meta)
          * DPP:
          * check ingress untagged bit being set
          */
-        return meta[9] & (1 << 11) == 1;
+        return (meta[9] & (1 << 11)) != 0;
     case 23:
     case 24:
     case 26:
