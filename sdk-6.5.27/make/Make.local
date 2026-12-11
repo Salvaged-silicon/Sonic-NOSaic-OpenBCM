@@ -8,3 +8,96 @@
 # we have no reason to fix in code we'll never run.
 BCM_PTL_SPT = 1
 BCM_56850_A0 = 1
+
+# Build userspace natively 64-bit instead of Makefile.unix-linux-64's x86_64
+# default of -m32. That default exists only for Broadcom's old PLISIM
+# hardware co-simulation protocol, which only speaks 32-bit addresses over
+# its wire format (see that file's own comment) -- irrelevant here, since
+# we drive real hardware through the genuinely-64-bit BDE kernel module
+# over real PCI, never PLI simulation, and PLISIM's SYSTEM_INTERFACE is in
+# any case only wired up for LTSW_CHIPS, not our ESW/Trident2 build.
+#
+# PHYS_ADDRS_ARE_64BITS has to be requested explicitly alongside
+# PTRS_ARE_64BITS: systems/bde/linux/user/linux-user-bde.c's
+# SAL_BDE_32BIT_USER_64BIT_KERNEL branch (the one this replaces) turns it on
+# implicitly, but PTRS_ARE_64BITS on its own does not -- without it,
+# phys_addr_t silently reverts to uint32, which is wrong on real 64-bit
+# hardware where a DMA buffer can land above 4GB.
+CFGFLAGS += -DPTRS_ARE_64BITS -DLONGS_ARE_64BITS -DPHYS_ADDRS_ARE_64BITS
+
+# phy84328.c's own local-fault suppression (clears
+# SOC_MAC_CONTROL_FAULT_LOCAL_ENABLE once a cage's CDR locks, so an ordinary
+# bring-up isn't mistaken for a fault) is compiled out unless this is
+# defined, and no platform the SDK ships defines it by default -- confirmed
+# by grepping the whole tree. nosaic-switch found the same gate blocking
+# the same symptom (real RX adaptation, LOCAL_FAULT that never clears) on
+# this same board's port 53 (SR4/fiber); carrying it forward here since our
+# own QSFP work hits the identical chip family and hasn't reached that
+# cage's link-training yet.
+CFGFLAGS += -DSW_RX_LOS_FLAP_CHECK
+
+# libsai-nosaic links these .a libraries into a shared object (-shared
+# -fPIC). The original -m32 build got away without this -- x86 32-bit code
+# tolerates absolute relocations a shared object can still use -- but at
+# native 64-bit, ld refuses outright: "relocation R_X86_64_PC32 against
+# symbol `sal_global_lock' can not be used when making a shared object".
+# BCM_EXTRA_CC_CFLAGS (the command-line override already in use for the
+# -Wno-error list) would work too, but belongs here with everything else
+# this build needs, not repeated on every invocation.
+CFGFLAGS += -fPIC
+
+# Per-function/per-variable ELF sections, so libsai-nosaic's final link
+# (-Wl,--gc-sections) can drop code this .a actually never calls -- the
+# README's own chip-scoping investigation confirmed several other chip
+# families (triumph2/titan/katana/enduro) are genuine shared-code
+# prerequisites of the Trident2 driver, not a scoping failure, so those
+# whole libraries can't just be dropped from the link; this is the next
+# finer-grained lever; see docs/nbi-build.md's ~32 MiB netboot ceiling.
+#
+# Tried, measured, didn't work: paired with -Wl,--gc-sections on
+# libsai-nosaic's own final link, this made no meaningful difference
+# (98,665,272 bytes stripped vs. 98,669,400 without it -- 4 KiB of noise).
+# Confirmed why, not just that: src/bcm/dispatch.c's per-chip-family
+# dispatch arrays (e.g. the `_knet_netif_update_sfp_info_dispatch[]` seen
+# compiling) take every chip family's function address into a single
+# always-live static table, so the linker can never treat any of it as
+# dead code even at per-function granularity -- it's not a missing flag,
+# it's how OpenBCM's runtime chip dispatch is built. Left in place
+# (harmless, stripped size identical either way) because reverting it
+# means another ~20 minute full SDK rebuild for zero behavioral change;
+# the actual fix direction, if this is still worth pursuing, is excluding
+# whole chip families' dispatch-table entries at the generated-source
+# level, not a linker flag. See CHECKLIST.md's "Next up."
+CFGFLAGS += -ffunction-sections -fdata-sections
+
+# GCC 13 vs. ~2015-era vendor code (see README.md's "GCC 13 vs. ~2015-era
+# vendor code" section): make/Makefile.unix-common sets -Wall -Werror
+# unconditionally, and a long tail of individual files trip newer GCC
+# diagnostics that weren't errors when this code last shipped. This list
+# was previously passed as a one-off `make BCM_EXTRA_CC_CFLAGS=...`
+# command-line override (not persisted anywhere) for the build that
+# produced the .a libraries currently in build/unix-linux-64/ -- moved
+# here so a clean rebuild (e.g. for the -ffunction-sections change above)
+# doesn't silently lose it and fail on the first newer-GCC-only warning
+# (src/soc/common/counter.c's -Werror=address was the one that surfaced
+# this, 2026-12-10). Same list libsai-nosaic/Makefile uses for our own
+# 14 .c files, which hit the identical mismatches against the same headers.
+BCM_EXTRA_CC_CFLAGS += \
+  -Wno-error=enum-int-mismatch -Wno-error=array-parameter= \
+  -Wno-error=address -Wno-error=unused-value -Wno-error=unused-function \
+  -Wno-error=cpp -Wno-error=array-bounds -Wno-error=strict-overflow \
+  -Wno-error=unused-but-set-variable -Wno-error=unused-variable \
+  -Wno-error=maybe-uninitialized -Wno-error=aggressive-loop-optimizations \
+  -Wno-error=sizeof-pointer-div -Wno-error=memset-elt-size \
+  -Wno-error=stringop-overflow -Wno-error=stringop-overread \
+  -Wno-error=use-after-free -Wno-error=dangling-pointer \
+  -Wno-error=format-truncation -Wno-error=incompatible-pointer-types
+
+# KNET (2026-12-11): build the userspace SDK with kernel-network-interface
+# support -- soc_knet_config()/kcom and the bcm_knet_* API that talks to the
+# nosaic_knet.ko module (kernel-modules/bde/). Set directly rather than via
+# FEATURE_LIST: this file is included before Make.config's FEATURE_LIST
+# defaults, so defining FEATURE_LIST here would drop all the default
+# features. libsai-nosaic/Makefile carries the same -DINCLUDE_KNET so its
+# view of SDK structs matches.
+CFGFLAGS += -DINCLUDE_KNET
