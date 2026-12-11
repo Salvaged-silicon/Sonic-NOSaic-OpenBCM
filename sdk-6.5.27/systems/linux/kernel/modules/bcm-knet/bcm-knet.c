@@ -3893,14 +3893,14 @@ bkn_do_api_rx(bkn_switch_info_t *sinfo, int chan, int budget)
                              */
 
                             if (priv->flags & KCOM_NETIF_F_RCPU_ENCAP) {
-                                __vlan_hwaccel_put_tag(skb, ETH_P_8021Q, tci);
+                                __vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), tci);
                             } else {
                                 if (vlan_proto == ETH_P_8021AD) {
                                     __vlan_hwaccel_put_tag
-                                        (skb, ETH_P_8021AD, tci);
+                                        (skb, htons(ETH_P_8021AD), tci);
                                 } else {
                                     __vlan_hwaccel_put_tag
-                                        (skb, ETH_P_8021Q, tci);
+                                        (skb, htons(ETH_P_8021Q), tci);
                                 }
                             }
                         }
@@ -4047,22 +4047,32 @@ bkn_skb_rx_netif_process(bkn_switch_info_t *sinfo, int dest_id, int chan,
         uint16_t vlan_proto;
 
         vlan_proto = PKT_U16_GET(skb->data, 12);
-        if ((filter->kf.flags & KCOM_FILTER_F_STRIP_TAG) == 0) {
+        if ((filter->kf.flags & KCOM_FILTER_F_STRIP_TAG) == 0 &&
+            (vlan_proto == ETH_P_8021Q || vlan_proto == ETH_P_8021AD)) {
             /*
-             * Mark packet as VLAN-tagged, otherwise newer
-             * kernels will strip the tag.
+             * Sonic-NOSaic fix: the tag is kept for this netif, so hand it to
+             * the kernel the way a VLAN-offload NIC does, as skb metadata,
+             * and take it out of the data.
+             *
+             * Upstream passed the protocol in host order
+             * (__vlan_hwaccel_put_tag wants __be16, so 802.1Q arrived as
+             * 0x0081 and vlan_do_receive rejected every frame with "invalid
+             * VLAN protocol"). It also left the in-band header in place, so
+             * the frame was tagged twice, and when the caller had already
+             * stripped an untagged-ingress frame it read a "TCI" out of the
+             * payload. Only a frame that still carries a tag is touched now.
+             * Seen on TD2 with a VLAN-member netdev set to
+             * SAI_HOSTIF_VLAN_TAG_KEEP.
              */
             uint16_t tci = PKT_U16_GET(skb->data, 14);
 
             if (priv->flags & KCOM_NETIF_F_RCPU_ENCAP) {
-                __vlan_hwaccel_put_tag(skb, ETH_P_8021Q, tci);
+                __vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), tci);
             } else {
-                if (vlan_proto == ETH_P_8021AD) {
-                    __vlan_hwaccel_put_tag
-                        (skb, ETH_P_8021AD, tci);
-                } else {
-                    __vlan_hwaccel_put_tag
-                        (skb, ETH_P_8021Q, tci);
+                __vlan_hwaccel_put_tag(skb, htons(vlan_proto), tci);
+                if (!device_is_sand(sinfo) && sinfo->cmic_type != 'x') {
+                    memmove(skb->data + 4, skb->data, 12);
+                    skb_pull(skb, 4);
                 }
             }
         }
